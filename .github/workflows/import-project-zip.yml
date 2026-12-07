@@ -51,7 +51,7 @@ jobs:
                       raise SystemExit(f"Unsafe archive path: {info.filename}")
                   if stat.S_ISLNK(mode):
                       raise SystemExit(f"Symlink entries are not allowed: {info.filename}")
-                  if p.parts[0] in (".git", ".github"):
+                  if p.parts[0] == ".git":
                       raise SystemExit(f"Archive may not overwrite protected path: {info.filename}")
                   paths.append(p)
 
@@ -64,8 +64,11 @@ jobs:
                   if not relative.parts:
                       continue
                   target = Path(*relative.parts)
-                  if target.parts[0] in (".git", ".github"):
+                  if target.parts[0] == ".git":
                       raise SystemExit(f"Protected target path: {target}")
+                  if len(target.parts) >= 2 and target.parts[0] == ".github" and target.parts[1] == "workflows":
+                      print(f"Skipping archived workflow to preserve repository automation: {target}")
+                      continue
                   target.parent.mkdir(parents=True, exist_ok=True)
                   with zf.open(info) as src, target.open("wb") as dst:
                       while chunk := src.read(1024 * 1024):
