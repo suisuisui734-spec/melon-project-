@@ -382,6 +382,22 @@ android {
         }
     }
 
+    // SDL's Java/JNI bindings are copied by the Android CMake configure step
+    // into externals/generated/sdl/java. Gradle normally compiles Kotlin before
+    // configuring CMake, so NativeLibrary.kt cannot resolve org.libsdl.app.SDL.
+    // Make the matching native configure task run first for each Android variant.
+    tasks.configureEach {
+        if (name.startsWith("compile") && name.endsWith("Kotlin")) {
+            val variantName = name.removePrefix("compile").removeSuffix("Kotlin")
+            val nativeBuildType = listOf("RelWithDebInfo", "Debug", "Release")
+                .firstOrNull { variantName.endsWith(it) }
+
+            if (nativeBuildType != null) {
+                dependsOn("configureCMake${nativeBuildType}[arm64-v8a]")
+            }
+        }
+    }
+
     lint {
         // "Instantiatable" false-positives on every AndroidX/Material widget and every
         // Activity in the manifest (NavigationView, MaterialCardView, MainActivity, etc.) -
