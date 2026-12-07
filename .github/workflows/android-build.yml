@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 Lemon-Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-name: Android APK build
+name: Android Debug APK build
 
 on:
   workflow_dispatch:
@@ -82,21 +82,21 @@ jobs:
           yes | "$SDK_MANAGER" --licenses > /dev/null
           "$SDK_MANAGER" "platforms;android-36" "ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}"
 
-      - name: Build standard APK (Release)
+      - name: Build one Standard Debug APK
         run: |
           export ANDROID_NDK_ROOT="${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}"
           export CCACHE_DIR="$HOME/.cache/ccache"
           mkdir -p "$CCACHE_DIR"
           ccache --max-size=5G
           chmod +x .ci/android/build.sh
-          CCACHE=true .ci/android/build.sh -t standard -b Release
+          CCACHE=true .ci/android/build.sh -t standard -b Debug
+          test -s artifacts/app-mainline-debug.apk
           ccache --show-stats
 
-      - name: Upload APK and AAB
-        if: always()
+      - name: Upload the single Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: lemon-mali-standard-release
-          path: artifacts/
-          retention-days: 14
+          name: lemon-standard-debug-apk
+          path: artifacts/app-mainline-debug.apk
           if-no-files-found: error
+          retention-days: 14
