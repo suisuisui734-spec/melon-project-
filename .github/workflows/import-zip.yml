@@ -1,0 +1,93 @@
+name: Import ZIP into repository
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_url:
+        description: "Direct HTTPS download URL for the ZIP archive"
+        required: true
+        type: string
+      strip_root:
+        description: "Strip a single top-level folder (such as Lemon-Mali-main/)"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zip-import-main
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download and validate archive
+        env:
+          ZIP_URL: ${{ inputs.zip_url }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, urllib.parse
+          u = urllib.parse.urlparse(os.environ["ZIP_URL"])
+          if u.scheme != "https" or not u.netloc or u.username or u.password:
+              raise SystemExit("Provide a public HTTPS URL without embedded credentials.")
+          PY
+          curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 --max-filesize 524288000 "$ZIP_URL" -o /tmp/source.zip
+          file /tmp/source.zip | grep -qi 'zip archive' || { echo "Not a ZIP archive"; exit 1; }
+      - name: Safely extract and stage files
+        env:
+          STRIP_ROOT: ${{ inputs.strip_root }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, zipfile, pathlib, shutil, stat
+          stage = pathlib.Path("/tmp/import-stage")
+          stage.mkdir()
+          with zipfile.ZipFile("/tmp/source.zip") as z:
+              infos = [i for i in z.infolist() if not i.is_dir()]
+              if not infos: raise SystemExit("ZIP contains no files.")
+              if sum(i.file_size for i in infos) > 1_500_000_000:
+                  raise SystemExit("Uncompressed archive exceeds 1.5 GB.")
+              paths = []
+              for i in infos:
+                  p = pathlib.PurePosixPath(i.filename)
+                  mode = (i.external_attr >> 16) & 0xffff
+                  if p.is_absolute() or ".." in p.parts or not p.parts or "\\" in i.filename:
+                      raise SystemExit(f"Unsafe archive path: {i.filename}")
+                  if stat.S_ISLNK(mode): raise SystemExit(f"Symlink rejected: {i.filename}")
+                  paths.append(p)
+              roots = {p.parts[0] for p in paths}
+              strip = os.environ.get("STRIP_ROOT", "true").lower() == "true" and len(roots) == 1
+              for i, p in zip(infos, paths):
+                  parts = p.parts[1:] if strip else p.parts
+                  if not parts: continue
+                  dest = stage.joinpath(*parts)
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  with z.open(i) as src, open(dest, "wb") as dst: shutil.copyfileobj(src, dst)
+          target = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
+          for src in stage.rglob("*"):
+              if src.is_file():
+                  rel = src.relative_to(stage)
+                  if ".git" in rel.parts: continue
+                  dest = target / rel
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(src, dest)
+          if not any(p.is_file() for p in stage.rglob("*")): raise SystemExit("No files extracted.")
+          PY
+      - name: Commit imported files
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes to commit."; exit 0; fi
+          git commit -m "Import project files from ZIP archive"
+          git push origin HEAD:main
